@@ -2,6 +2,8 @@ import React, { useMemo } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { cn } from '@/lib/utils';
 import { useRegionalSettings } from '@/contexts/RegionalSettingsContext';
+import { Tag } from 'lucide-react';
+import { ActiveOffer, unitOfferDiscount } from '@/hooks/useActiveOffers';
 
 interface Product {
   id: string;
@@ -26,6 +28,7 @@ interface Product {
   category_id?: string | null;  // 👈 null مسموح به
   hasVariants?: boolean;
   units?: any[];
+  offer?: ActiveOffer | null;
 }
 
 interface POSProductGridProps {
@@ -46,64 +49,64 @@ const POSProductGrid: React.FC<POSProductGridProps> = ({
 
   const getProductImageUrl = (product: Product): string | null => {
     if (product.image?.fullUrl) {
-      return product.image.fullUrl.startsWith('http') 
-        ? product.image.fullUrl 
+      return product.image.fullUrl.startsWith('http')
+        ? product.image.fullUrl
         : `http://apierp.dentin.cloud${product.image.fullUrl}`;
     }
     if (product.imageUrl) {
-      return product.imageUrl.startsWith('http') 
-        ? product.imageUrl 
+      return product.imageUrl.startsWith('http')
+        ? product.imageUrl
         : `http://apierp.dentin.cloud${product.imageUrl}`;
     }
     if (product.image_url) {
-      return product.image_url.startsWith('http') 
-        ? product.image_url 
+      return product.image_url.startsWith('http')
+        ? product.image_url
         : `http://apierp.dentin.cloud${product.image_url}`;
     }
     if (product.image?.previewUrl) {
-      return product.image.previewUrl.startsWith('http') 
-        ? product.image.previewUrl 
+      return product.image.previewUrl.startsWith('http')
+        ? product.image.previewUrl
         : `http://apierp.dentin.cloud${product.image.previewUrl}`;
     }
     return null;
   };
 
   // ✅ فلترة المنتجات - بسيطة وصحيحة
-// ✅ فلترة المنتجات - بسيطة وصحيحة
-const filteredProducts = useMemo(() => {
-  // لو مفيش منتجات، ارجع array فاضي
-  if (!products || products.length === 0) {
-    return [];
-  }
+  // ✅ فلترة المنتجات - بسيطة وصحيحة
+  const filteredProducts = useMemo(() => {
+    // لو مفيش منتجات، ارجع array فاضي
+    if (!products || products.length === 0) {
+      return [];
+    }
 
-  console.log('All products:', products);
-  console.log('Selected category:', selectedCategory);
+    console.log('All products:', products);
+    console.log('Selected category:', selectedCategory);
 
-  // فلترة حسب البحث
-  let filtered = products;
+    // فلترة حسب البحث
+    let filtered = products;
 
-  // فلترة حسب البحث
-  if (searchQuery) {
-    const query = searchQuery.toLowerCase();
-    filtered = filtered.filter(product => 
-      product.name?.toLowerCase().includes(query) ||
-      product.nameAr?.includes(query) ||
-      product.barcode?.includes(query) ||
-      product.sku?.toLowerCase().includes(query)
-    );
-  }
+    // فلترة حسب البحث
+    if (searchQuery) {
+      const query = searchQuery.toLowerCase();
+      filtered = filtered.filter(product =>
+        product.name?.toLowerCase().includes(query) ||
+        product.nameAr?.includes(query) ||
+        product.barcode?.includes(query) ||
+        product.sku?.toLowerCase().includes(query)
+      );
+    }
 
-  // فلترة حسب الفئة
-  if (selectedCategory && selectedCategory !== 'all') {
-    filtered = filtered.filter(product => {
-      const productCatId = product.category_id?.toString() || '';
-      console.log(`Product ${product.id} category_id:`, productCatId, 'vs selected:', selectedCategory);
-      return productCatId === selectedCategory;
-    });
-  }
+    // فلترة حسب الفئة
+    if (selectedCategory && selectedCategory !== 'all') {
+      filtered = filtered.filter(product => {
+        const productCatId = product.category_id?.toString() || '';
+        console.log(`Product ${product.id} category_id:`, productCatId, 'vs selected:', selectedCategory);
+        return productCatId === selectedCategory;
+      });
+    }
 
-  return filtered;
-}, [products, searchQuery, selectedCategory]);
+    return filtered;
+  }, [products, searchQuery, selectedCategory]);
 
   return (
     <div className="w-full h-full">
@@ -124,7 +127,17 @@ const filteredProducts = useMemo(() => {
         {filteredProducts.length > 0 ? (
           filteredProducts.map((product) => {
             const imageUrl = getProductImageUrl(product);
-            
+            const offer = product.offer ?? null;
+            // سعر بعد الخصم يتعرض مباشرة لو العرض مفيهوش حد أدنى للكمية
+            const offerQty = offer ? Math.max(1, offer.min_quantity) : 1;
+            const offerUnitDiscount = offer ? unitOfferDiscount(offer, product.price, offerQty) : 0;
+            const offerPrice = product.price - offerUnitDiscount;
+            const offerLabel = offer
+              ? offer.discount_type === 'percentage'
+                ? `${offer.discount_value}%`
+                : formatCurrency(offer.discount_value)
+              : '';
+
             return (
               <button
                 key={product.id}
@@ -139,8 +152,8 @@ const filteredProducts = useMemo(() => {
               >
                 <div className="aspect-square bg-muted flex items-center justify-center overflow-hidden relative w-full">
                   {imageUrl ? (
-                    <img 
-                      src={imageUrl} 
+                    <img
+                      src={imageUrl}
                       alt={language === 'ar' ? product.nameAr : product.name}
                       className="w-full h-full object-cover"
                       loading="lazy"
@@ -154,7 +167,7 @@ const filteredProducts = useMemo(() => {
                       }}
                     />
                   ) : null}
-                  
+
                   <div className={cn(
                     "fallback-icon absolute inset-0 flex items-center justify-center",
                     imageUrl ? "hidden" : "flex"
@@ -163,7 +176,7 @@ const filteredProducts = useMemo(() => {
                       {product.hasVariants ? '🔄' : '👕'}
                     </span>
                   </div>
-                  
+
                   {product.hasVariants && (
                     <div className="absolute top-1 start-1">
                       <span className="px-1.5 py-0.5 bg-primary/90 text-white text-[8px] rounded-md">
@@ -171,7 +184,20 @@ const filteredProducts = useMemo(() => {
                       </span>
                     </div>
                   )}
-                  
+
+                  {offer && offerUnitDiscount > 0 && (
+                    <div
+                      className="absolute top-1 end-1"
+                      title={`${language === 'ar' ? (offer.name_ar || offer.name) : offer.name}${offer.end_at ? ' — ' + (language === 'ar' ? 'ينتهي: ' : 'Ends: ') + new Date(offer.end_at).toLocaleString() : ''}`}
+                    >
+                      <span className="flex items-center gap-0.5 px-1.5 py-0.5 bg-red-500 text-white text-[9px] font-bold rounded-md shadow">
+                        <Tag size={9} />
+                        {language === 'ar' ? `خصم ${offerLabel}` : `${offerLabel} OFF`}
+                        {offer.min_quantity > 1 && ` (${offer.min_quantity}+)`}
+                      </span>
+                    </div>
+                  )}
+
                   {product.stock === 0 && (
                     <div className="absolute bottom-1 end-1">
                       <span className="px-1.5 py-0.5 bg-destructive/90 text-white text-[8px] rounded-md">
@@ -180,16 +206,31 @@ const filteredProducts = useMemo(() => {
                     </div>
                   )}
                 </div>
-                
+
                 <div className="p-2 text-start w-full bg-card">
                   <p className="font-medium text-xs text-foreground line-clamp-1 leading-tight">
                     {language === 'ar' ? product.nameAr : product.name}
                   </p>
-                  <p className="font-bold text-primary mt-1 text-sm">
-                    {formatCurrency(product.price)}
-                    
-                  </p>
-                  
+                  {offer && offerUnitDiscount > 0 && offer.min_quantity <= 1 ? (
+                    <div className="mt-1 flex items-baseline gap-1.5 flex-wrap">
+                      <span className="font-bold text-red-600 text-sm">{formatCurrency(offerPrice)}</span>
+                      <span className="text-[10px] text-muted-foreground line-through">{formatCurrency(product.price)}</span>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="font-bold text-primary mt-1 text-sm">
+                        {formatCurrency(product.price)}
+                      </p>
+                      {offer && offerUnitDiscount > 0 && (
+                        <p className="text-[9px] text-red-600 mt-0.5">
+                          {language === 'ar'
+                            ? `عرض عند شراء ${offer.min_quantity}+: ${formatCurrency(offerPrice)} للقطعة`
+                            : `Buy ${offer.min_quantity}+: ${formatCurrency(offerPrice)} each`}
+                        </p>
+                      )}
+                    </>
+                  )}
+
                   {product.stock > 0 && product.stock < 10 && (
                     <p className="text-[9px] text-orange-500 mt-0.5">
                       {language === 'ar' ? `آخر ${product.stock}` : `Last ${product.stock}`}
@@ -214,5 +255,6 @@ const filteredProducts = useMemo(() => {
     </div>
   );
 };
+
 
 export default POSProductGrid;

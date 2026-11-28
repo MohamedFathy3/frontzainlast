@@ -47,6 +47,7 @@ import POSSalesRepSelector from '@/components/pos/POSSalesRepSelector';
 import api from '@/lib/api';
 import { useLoyaltySettings } from '@/hooks/useLoyaltySettings';
 import { useWarehouses } from '@/hooks/usePurchaseFormData';
+import { useActiveOffers, offerPercent, pickBestOffer, pickDisplayOffer } from '@/hooks/useActiveOffers';
 
 // ==================== Interfaces ====================
 interface DeliveryMan {
@@ -72,7 +73,10 @@ interface CartItem {
   unitId?: number;
   colorId?: number;
   stock?: number;
-  discount_percentage?: number;  // ✅ خصم المنتج %
+  discount_percentage?: number;  // ✅ خصم المنتج % (يدوي، أو من العرض لو offer_id موجود)
+  offer_id?: number;             // ✅ العرض المطبّق تلقائياً
+  offer_name?: string;
+  offer_hint?: string;           // تلميح: اشترِ N قطع كمان عشان العرض يتطبّق
 }
 
 interface SalesRepresentative {
@@ -132,7 +136,32 @@ const POS: React.FC = () => {
   // ==================== States ====================
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
-  const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  // ✅ rawCartItems = اللي الكاشير ضافه (بخصمه اليدوي فقط)
+  //    cartItems    = السلة الفعلية بعد تطبيق العروض الشغالة تلقائياً
+  const [rawCartItems, setCartItems] = useState<CartItem[]>([]);
+  const { offerByProduct } = useActiveOffers();
+
+  const cartItems = useMemo<CartItem[]>(() => rawCartItems.map(item => {
+    const offer = pickBestOffer(offerByProduct.get(item.id), item.price, item.quantity);
+    if (!offer) {
+      // فيه عرض على المنتج بس الكمية لسه أقل من الحد الأدنى؟ نقول للكاشير
+      const potential = pickBestOffer(offerByProduct.get(item.id), item.price, Number.MAX_SAFE_INTEGER);
+      const needed = potential ? potential.min_quantity - item.quantity : 0;
+      const hint = potential && needed > 0
+        ? (language === 'ar'
+          ? `أضف ${needed} قطعة كمان للحصول على عرض "${potential.name_ar || potential.name}"`
+          : `Add ${needed} more to get "${potential.name}"`)
+        : undefined;
+      return { ...item, offer_id: undefined, offer_name: undefined, offer_hint: hint };
+    }
+    const pct = offerPercent(offer, item.price, item.quantity);
+    return {
+      ...item,
+      discount_percentage: pct,
+      offer_id: offer.id,
+      offer_name: language === 'ar' ? (offer.name_ar || offer.name) : offer.name,
+    };
+  }), [rawCartItems, offerByProduct, language]);
   const [heldOrders, setHeldOrders] = useState<HeldOrder[]>([]);
   const [showPayment, setShowPayment] = useState(false);
   const [showHeldOrders, setShowHeldOrders] = useState(false);
@@ -330,8 +359,11 @@ const POS: React.FC = () => {
               color: item.colorName || null,
               size: item.sizeName || null,
               unit_id: item.unitId || null,
-              color_id: item.colorId || null
+              color_id: item.colorId || null,
+              offer_id: item.offer_id || null, // ✅ العرض اللي اتطبق وقت البيع
+              discount_amount: Number((((item.price * item.quantity) * (item.discount_percentage || 0)) / 100).toFixed(2)),
             })),
+            offline_sync: true, // السيرفر ما يفحصش وقت العرض لفواتير الأوفلاين
             payments: order.payments || [],
             subtotal: order.subtotal,
             tax: order.tax,
@@ -436,8 +468,9 @@ const POS: React.FC = () => {
       image: prod.image,
       hasVariants: prod.has_variants,
       units: prod.units || [],
+      offer: pickDisplayOffer(offerByProduct.get(prod.id.toString()), Number(prod.price)),
     }));
-  }, [products]);
+  }, [products, offerByProduct]);
 
   useEffect(() => {
     setSearchQuery('');
@@ -591,7 +624,7 @@ const POS: React.FC = () => {
 
     const newHeldOrder: HeldOrder = {
       id: `HOLD-${Date.now()}`,
-      items: [...cartItems],
+      items: [...rawCartItems], // ✅ الخام: العرض يتحسب من جديد عند الاسترجاع
       total,
       heldAt: new Date()
     };

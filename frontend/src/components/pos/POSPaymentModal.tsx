@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useReactToPrint } from 'react-to-print';
 import InvoiceTemplate from './InvoiceTemplate';
-import { Banknote, Check, CreditCard, Crown, Split, Star, Wallet, WifiOff, X } from 'lucide-react';
+import { Banknote, Check, CreditCard, Crown, Split, Star, Tag, Wallet, WifiOff, X } from 'lucide-react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { saveOrderOffline } from '@/lib/offlineDB';
 import { toast } from '@/hooks/use-toast';
@@ -14,6 +14,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useRegionalSettings } from '@/contexts/RegionalSettingsContext';
 import { useCurrencyTax } from '@/hooks/useCurrencyTax';
 import api from '@/lib/api';
+import { useQueryClient } from '@tanstack/react-query';
 
 type PaymentMethodType = 'cash' | 'card' | 'wallet' | 'split';
 
@@ -30,7 +31,7 @@ const defaultPaymentMethods: PaymentMethod[] = [
   { id: 'cash', icon: <Banknote size={20} />, label: 'Cash', labelAr: 'نقدي', color: 'bg-success', shortcut: 'ctrl+1' },
   { id: 'card', icon: <CreditCard size={20} />, label: 'Card', labelAr: 'شبكة', color: 'bg-blue-500', shortcut: 'ctrl+2' },
   { id: 'wallet', icon: <Wallet size={20} />, label: 'Wallet', labelAr: 'محفظة', color: 'bg-purple-500', shortcut: 'ctrl+3' },
-    { id: 'split', icon: <Split size={20} />, label: 'Split', labelAr: 'تقسيم', color: 'bg-indigo-500', shortcut: 'ctrl+4' },
+  { id: 'split', icon: <Split size={20} />, label: 'Split', labelAr: 'تقسيم', color: 'bg-indigo-500', shortcut: 'ctrl+4' },
 
 ];
 
@@ -47,6 +48,8 @@ interface CartItem {
   unitId?: number;
   colorId?: number;
   discount_percentage?: number;
+  offer_id?: number;
+  offer_name?: string;
 }
 
 interface PaymentModalProps {
@@ -116,6 +119,7 @@ const POSPaymentModal: React.FC<PaymentModalProps> = ({
 }) => {
   const { language } = useLanguage();
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const isRTL = language === 'ar';
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodType>('cash');
   const [cashAmount, setCashAmount] = useState<string>(total.toString());
@@ -203,230 +207,253 @@ const POSPaymentModal: React.FC<PaymentModalProps> = ({
 
   const calculateTotalDiscountPercentage = (): number => {
     if (!cartItems.length) return 0;
-    
+
     const originalTotal = cartItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-    
+
     const finalTotal = subtotal;
-    
+
     const totalDiscountAmount = originalTotal - finalTotal;
     const totalDiscountPercentage = originalTotal > 0 ? (totalDiscountAmount / originalTotal) * 100 : 0;
-    
+
     return Math.round(totalDiscountPercentage * 100) / 100;
   };
+
+  // ✅ اللي وفّره العميل من العروض + أسماء العروض المطبّقة (للعرض في شاشة الدفع)
+  const offersSavings = cartItems.reduce(
+    (sum, item) => item.offer_id ? sum + (item.price * item.quantity * (item.discount_percentage || 0)) / 100 : sum,
+    0
+  );
+  const appliedOfferNames = Array.from(new Set(cartItems.filter(i => i.offer_id && i.offer_name).map(i => i.offer_name as string)));
 
   const getOriginalTotal = (): number => {
     return cartItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
   };
 
- const handleSaveAndPrint = async (type: 'save' | 'print' | 'both') => {
-  if (isOffline && redeemedLoyaltyPoints > 0) {
-    toast({
-      title: language === 'ar' ? 'تعذر استبدال النقاط' : 'Cannot redeem points',
-      description: language === 'ar' ? 'استبدال النقاط يتطلب الاتصال بالإنترنت' : 'Redeeming loyalty points requires an internet connection',
-      variant: 'destructive',
-    });
-    return;
-  }
-
-  let payments: { method: string; amount: number }[] = [];
-  let settledPayments: { method: string; amount: number }[] = [];
-  let savedLoyaltyDiscount = 0;
-
-  if (paymentMethod === 'split') {
-    Object.entries(splitAmounts).forEach(([method, amount]) => {
-      const numAmount = parseFloat(amount) || 0;
-      if (numAmount > 0) {
-        payments.push({ method, amount: numAmount });
-      }
-    });
-  } else if (paymentMethod === 'cash') {
-    payments = [{ method: 'cash', amount: parseFloat(cashAmount) || total }];
-  } else {
-    payments = [{ method: paymentMethod, amount: total }];
-  }
-
-  payments = payments.filter(payment => payment.amount > 0);
-
-  const totalDiscountPercentage = calculateTotalDiscountPercentage();
-  const originalTotal = getOriginalTotal();
-  const totalDiscountAmount = originalTotal - subtotal;
-
-  setIsProcessing(true);
-  try {
-    const invoiceData = {
-      customer_id: parseInt(String(customer?.id)) || 1,
-      sales_representative_id: salesRepresentative ? parseInt(String(salesRepresentative.id)) : null,
-      items: cartItems.map(item => ({
-        product_id: parseInt(item.id),
-        quantity: item.quantity,
-        price: item.price,
-        color: item.colorName || null,
-        size: item.sizeName || null,
-        unit_id: item.unitId || null,
-        color_id: item.colorId || null,
-        discount_amount: totalDiscountAmount
-      })),
-      discount_percentage: totalDiscountPercentage,
-      payments: payments,
-      subtotal: subtotal,
-      tax: tax,
-      total: invoiceTotal,
-      redeem_points: redeemedLoyaltyPoints,
-      shift_id: shiftId,
-      branch_id: branchId,
-      delivery_id: parseInt(String(deliveryPerson?.id)) || null,
-    };
-
-    let invoiceId = '';
-    let invoiceNumberFromServer = '';  // ✅ متغير لتخزين رقم الفاتورة من السيرفر
-    let success = false;
-    settledPayments = [...payments];
-
-    if (isOffline) {
-      // ✅ في حالة عدم الاتصال، نولد رقم مؤقت
-      const offlineInvoiceNumber = `INV-OFFLINE-${Date.now()}`;
-      const offlineId = await saveOrderOffline({
-        items: cartItems,
-        subtotal,
-        tax,
-        total,
-        customer_id: customer?.id,
-        delivery_id: deliveryPerson?.id,
-        payment_method: paymentMethod,
-        payments,
-        invoice_number: offlineInvoiceNumber
-      });
-
-      if (offlineId) {
-        invoiceId = offlineId;
-        invoiceNumberFromServer = offlineInvoiceNumber;
-        success = true;
-        savedLoyaltyDiscount = 0;
-        toast({
-          title: language === 'ar' ? 'نجاح' : 'Success',
-          description: language === 'ar'
-            ? 'تم حفظ الفاتورة محلياً. سيتم مزامنتها لاحقاً'
-            : 'Invoice saved locally. Will sync later',
-        });
-      } else {
-        throw new Error('Failed to save offline');
-      }
-    } else {
-      const response = await api.post('/invoice/store', invoiceData);
-      const result = response.data;
-      if (result?.status === false || result?.result === 'Error') {
-        throw new Error(result.message || (language === 'ar' ? 'فشل في إنشاء الفاتورة' : 'Failed to create invoice'));
-      }
-      console.log('📦 Server response:', result);
-
-      const savedPayments = Array.isArray(result.data?.payments)
-        ? result.data.payments
-        : payments;
-      savedLoyaltyDiscount = Number(result.data?.loyalty_discount_amount ?? loyaltyDiscountAmount);
-      settledPayments = savedLoyaltyDiscount > 0
-        && !savedPayments.some((payment: { method: string }) => payment.method === 'loyalty_points')
-        ? [...savedPayments, { method: 'loyalty_points', amount: savedLoyaltyDiscount }]
-        : savedPayments;
-      
-      // ✅ استخراج رقم الفاتورة من الـ response
-      invoiceId = result.data?.id || `INV-${Date.now()}`;
-      invoiceNumberFromServer = result.data?.invoice_number || result.data?.invoiceNumber || `INV-${Date.now()}`;
-      
-      console.log('📄 Invoice number from server:', invoiceNumberFromServer);
-      
-      success = true;
+  const handleSaveAndPrint = async (type: 'save' | 'print' | 'both') => {
+    if (isOffline && redeemedLoyaltyPoints > 0) {
       toast({
-        title: language === 'ar' ? 'نجاح' : 'Success',
-        description: language === 'ar' ? 'تم حفظ الفاتورة بنجاح' : 'Invoice saved successfully',
+        title: language === 'ar' ? 'تعذر استبدال النقاط' : 'Cannot redeem points',
+        description: language === 'ar' ? 'استبدال النقاط يتطلب الاتصال بالإنترنت' : 'Redeeming loyalty points requires an internet connection',
+        variant: 'destructive',
       });
+      return;
     }
 
-    if (success) {
-      const printData = {
-        id: String(invoiceId),
-        invoice_number: invoiceNumberFromServer,  // ✅ استخدام رقم الفاتورة من السيرفر
-        date: new Date().toISOString(),
-        cashierName: user?.name,
-        branchName: branchName || companyInfo?.name,
-        branchPhone: branchPhone || companyInfo?.phone,
-        branchAddress: isRTL
-          ? branchAddressAr || branchAddress || companyInfo?.addressAr || companyInfo?.address
-          : branchAddress || companyInfo?.address,
-        customer: customer ? {
-          name: customer.name,
-          nameAr: customer.name_ar || customer.name,
-          phone: customer.phone
-        } : null,
-        salesRep: salesRepresentative ? {
-          name: salesRepresentative.name,
-          nameAr: salesRepresentative.name,
-          commission_rate: salesRepresentative.commission_rate
-        } : null,
-        deliveryPerson: deliveryPerson ? {
-          name: deliveryPerson.name,
-          nameAr: deliveryPerson.name,
-          phone: deliveryPerson.phone
-        } : null,
+    let payments: { method: string; amount: number }[] = [];
+    let settledPayments: { method: string; amount: number }[] = [];
+    let savedLoyaltyDiscount = 0;
+
+    if (paymentMethod === 'split') {
+      Object.entries(splitAmounts).forEach(([method, amount]) => {
+        const numAmount = parseFloat(amount) || 0;
+        if (numAmount > 0) {
+          payments.push({ method, amount: numAmount });
+        }
+      });
+    } else if (paymentMethod === 'cash') {
+      payments = [{ method: 'cash', amount: parseFloat(cashAmount) || total }];
+    } else {
+      payments = [{ method: paymentMethod, amount: total }];
+    }
+
+    payments = payments.filter(payment => payment.amount > 0);
+
+    const totalDiscountPercentage = calculateTotalDiscountPercentage();
+    const originalTotal = getOriginalTotal();
+    const totalDiscountAmount = originalTotal - subtotal;
+    // ✅ إجمالي خصم العروض (للفاتورة المطبوعة)
+    const offersDiscountAmount = cartItems.reduce(
+      (sum, item) => item.offer_id ? sum + (item.price * item.quantity * (item.discount_percentage || 0)) / 100 : sum,
+      0
+    );
+
+    setIsProcessing(true);
+    try {
+      const invoiceData = {
+        customer_id: parseInt(String(customer?.id)) || 1,
+        sales_representative_id: salesRepresentative ? parseInt(String(salesRepresentative.id)) : null,
         items: cartItems.map(item => ({
-          name: item.name,
-          nameAr: item.nameAr || item.name,
+          product_id: parseInt(item.id),
           quantity: item.quantity,
           price: item.price,
-          sizeName: item.sizeName,
-          sizeNameAr: item.sizeName,
-          colorName: item.colorName,
-          colorNameAr: item.colorName,
+          color: item.colorName || null,
+          size: item.sizeName || null,
+          unit_id: item.unitId || null,
+          color_id: item.colorId || null,
+          // ✅ خصم الصنف نفسه (كان بيتبعت إجمالي خصم الفاتورة لكل صنف)
+          discount_amount: Number(((item.price * item.quantity * (item.discount_percentage || 0)) / 100).toFixed(2)),
+          offer_id: item.offer_id ?? null,
         })),
-        subtotal: originalTotal,
+        discount_percentage: totalDiscountPercentage,
+        payments: payments,
+        subtotal: subtotal,
         tax: tax,
-        taxRate: defaultTax?.rate || 0,
         total: invoiceTotal,
-        payments: settledPayments,
-        change: calculateChange(),
-        totalDiscountPercentage: totalDiscountPercentage,
-        totalDiscountAmount: totalDiscountAmount,
-        invoiceDiscountPercentage: invoiceDiscountPercentage,
-        loyaltyDiscountAmount: savedLoyaltyDiscount,
+        redeem_points: redeemedLoyaltyPoints,
+        shift_id: shiftId,
+        branch_id: branchId,
+        delivery_id: parseInt(String(deliveryPerson?.id)) || null,
       };
 
-      console.log('📄 Print data with invoice number:', printData.invoice_number);
+      let invoiceId = '';
+      let invoiceNumberFromServer = '';  // ✅ متغير لتخزين رقم الفاتورة من السيرفر
+      let success = false;
+      settledPayments = [...payments];
 
-      setCompletedInvoice({ payments: settledPayments, printData });
+      if (isOffline) {
+        // ✅ في حالة عدم الاتصال، نولد رقم مؤقت
+        const offlineInvoiceNumber = `INV-OFFLINE-${Date.now()}`;
+        const offlineId = await saveOrderOffline({
+          items: cartItems,
+          subtotal,
+          tax,
+          total,
+          customer_id: customer?.id,
+          delivery_id: deliveryPerson?.id,
+          payment_method: paymentMethod,
+          payments,
+          invoice_number: offlineInvoiceNumber
+        });
 
-      if (type === 'save') {
-        onComplete(settledPayments, invoiceNumberFromServer);
-      } else if (type === 'print') {
-        handlePrint();
-      } else if (type === 'both') {
-        setShowPrintOptions(true);
-        setTimeout(() => {
-          handlePrint();
-        }, 100);
+        if (offlineId) {
+          invoiceId = offlineId;
+          invoiceNumberFromServer = offlineInvoiceNumber;
+          success = true;
+          savedLoyaltyDiscount = 0;
+          toast({
+            title: language === 'ar' ? 'نجاح' : 'Success',
+            description: language === 'ar'
+              ? 'تم حفظ الفاتورة محلياً. سيتم مزامنتها لاحقاً'
+              : 'Invoice saved locally. Will sync later',
+          });
+        } else {
+          throw new Error('Failed to save offline');
+        }
+      } else {
+        const response = await api.post('/invoice/store', invoiceData);
+        const result = response.data;
+        if (result?.status === false || result?.result === 'Error') {
+          throw new Error(result.message || (language === 'ar' ? 'فشل في إنشاء الفاتورة' : 'Failed to create invoice'));
+        }
+        console.log('📦 Server response:', result);
+
+        const savedPayments = Array.isArray(result.data?.payments)
+          ? result.data.payments
+          : payments;
+        savedLoyaltyDiscount = Number(result.data?.loyalty_discount_amount ?? loyaltyDiscountAmount);
+        settledPayments = savedLoyaltyDiscount > 0
+          && !savedPayments.some((payment: { method: string }) => payment.method === 'loyalty_points')
+          ? [...savedPayments, { method: 'loyalty_points', amount: savedLoyaltyDiscount }]
+          : savedPayments;
+
+        // ✅ استخراج رقم الفاتورة من الـ response
+        invoiceId = result.data?.id || `INV-${Date.now()}`;
+        invoiceNumberFromServer = result.data?.invoice_number || result.data?.invoiceNumber || `INV-${Date.now()}`;
+
+        console.log('📄 Invoice number from server:', invoiceNumberFromServer);
+
+        success = true;
+        // العروض اللي وصلت لحدها الأقصى تختفي فوراً
+        queryClient.invalidateQueries({ queryKey: ['active-offers'] });
+        toast({
+          title: language === 'ar' ? 'نجاح' : 'Success',
+          description: language === 'ar' ? 'تم حفظ الفاتورة بنجاح' : 'Invoice saved successfully',
+        });
       }
+
+      if (success) {
+        const printData = {
+          id: String(invoiceId),
+          invoice_number: invoiceNumberFromServer,  // ✅ استخدام رقم الفاتورة من السيرفر
+          date: new Date().toISOString(),
+          cashierName: user?.name,
+          branchName: branchName || companyInfo?.name,
+          branchPhone: branchPhone || companyInfo?.phone,
+          branchAddress: isRTL
+            ? branchAddressAr || branchAddress || companyInfo?.addressAr || companyInfo?.address
+            : branchAddress || companyInfo?.address,
+          customer: customer ? {
+            name: customer.name,
+            nameAr: customer.name_ar || customer.name,
+            phone: customer.phone
+          } : null,
+          salesRep: salesRepresentative ? {
+            name: salesRepresentative.name,
+            nameAr: salesRepresentative.name,
+            commission_rate: salesRepresentative.commission_rate
+          } : null,
+          deliveryPerson: deliveryPerson ? {
+            name: deliveryPerson.name,
+            nameAr: deliveryPerson.name,
+            phone: deliveryPerson.phone
+          } : null,
+          items: cartItems.map(item => ({
+            name: item.name,
+            nameAr: item.nameAr || item.name,
+            quantity: item.quantity,
+            price: item.price,
+            sizeName: item.sizeName,
+            sizeNameAr: item.sizeName,
+            colorName: item.colorName,
+            colorNameAr: item.colorName,
+            // ✅ بيانات العرض/الخصم للطباعة
+            offerName: item.offer_name || null,
+            discountPercentage: item.discount_percentage || 0,
+            discountAmount: Number(((item.price * item.quantity * (item.discount_percentage || 0)) / 100).toFixed(2)),
+          })),
+          subtotal: originalTotal,
+          tax: tax,
+          taxRate: defaultTax?.rate || 0,
+          total: invoiceTotal,
+          payments: settledPayments,
+          change: calculateChange(),
+          totalDiscountPercentage: totalDiscountPercentage,
+          totalDiscountAmount: totalDiscountAmount,
+          invoiceDiscountPercentage: invoiceDiscountPercentage,
+          offersDiscountAmount: Number(offersDiscountAmount.toFixed(2)),
+          loyaltyDiscountAmount: savedLoyaltyDiscount,
+        };
+
+        console.log('📄 Print data with invoice number:', printData.invoice_number);
+
+        setCompletedInvoice({ payments: settledPayments, printData });
+
+        if (type === 'save') {
+          onComplete(settledPayments, invoiceNumberFromServer);
+        } else if (type === 'print') {
+          handlePrint();
+        } else if (type === 'both') {
+          setShowPrintOptions(true);
+          setTimeout(() => {
+            handlePrint();
+          }, 100);
+        }
+      }
+    } catch (error: any) {
+      console.error('Error saving invoice:', error);
+      // لو فشلت الفاتورة بسبب عرض انتهى، نحدّث قائمة العروض فوراً
+      queryClient.invalidateQueries({ queryKey: ['active-offers'] });
+      const errorData = error.response?.data;
+      const validationErrors = errorData?.errors && typeof errorData.errors === 'object'
+        ? Object.values(errorData.errors).flat().filter((message): message is string => typeof message === 'string')
+        : [];
+      const errorMessage = [
+        errorData?.message,
+        errorData?.error,
+        ...validationErrors,
+      ].filter((message): message is string => typeof message === 'string' && message.trim().length > 0);
+      const message = [...new Set(errorMessage)].join('\n')
+        || error.message
+        || (language === 'ar' ? 'فشل في حفظ الفاتورة' : 'Failed to save invoice');
+      toast({
+        title: language === 'ar' ? 'خطأ' : 'Error',
+        description: <div dir={isRTL ? 'rtl' : 'ltr'} className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words">{message}</div>,
+        variant: 'destructive',
+      });
+    } finally {
+      setIsProcessing(false);
     }
-  } catch (error: any) {
-    console.error('Error saving invoice:', error);
-    const errorData = error.response?.data;
-    const validationErrors = errorData?.errors && typeof errorData.errors === 'object'
-      ? Object.values(errorData.errors).flat().filter((message): message is string => typeof message === 'string')
-      : [];
-    const errorMessage = [
-      errorData?.message,
-      errorData?.error,
-      ...validationErrors,
-    ].filter((message): message is string => typeof message === 'string' && message.trim().length > 0);
-    const message = [...new Set(errorMessage)].join('\n')
-      || error.message
-      || (language === 'ar' ? 'فشل في حفظ الفاتورة' : 'Failed to save invoice');
-    toast({
-      title: language === 'ar' ? 'خطأ' : 'Error',
-      description: <div dir={isRTL ? 'rtl' : 'ltr'} className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words">{message}</div>,
-      variant: 'destructive',
-    });
-  } finally {
-    setIsProcessing(false);
-  }
-};
+  };
 
   const handleComplete = () => handleSaveAndPrint('save');
   const handleSaveAndPrintNow = () => handleSaveAndPrint('both');
@@ -658,6 +685,17 @@ const POSPaymentModal: React.FC<PaymentModalProps> = ({
             <p className="text-4xl font-bold text-primary">
               {total.toLocaleString()} <span className="text-lg"></span>
             </p>
+            {offersSavings > 0 && (
+              <div className="mt-2 flex flex-col items-center gap-1">
+                <p className="text-sm font-medium text-red-600 flex items-center gap-1">
+                  <Tag size={14} />
+                  {language === 'ar'
+                    ? `وفّرت ${formatCurrency(offersSavings)} من العروض`
+                    : `You saved ${formatCurrency(offersSavings)} with offers`}
+                </p>
+                <p className="text-[11px] text-muted-foreground">{appliedOfferNames.join(' • ')}</p>
+              </div>
+            )}
             {loyaltyDiscountAmount > 0 && (
               <p className="text-xs text-success mt-2">
                 {language === 'ar'

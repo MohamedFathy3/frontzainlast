@@ -5,7 +5,7 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { useCurrencyTax } from '@/hooks/useCurrencyTax';
 import { useRegionalSettings } from '@/contexts/RegionalSettingsContext';
 import { cn } from '@/lib/utils';
-import { Minus, Plus, Trash2, CreditCard, Pause, AlertCircle, Info, Percent, Star } from 'lucide-react';
+import { Minus, Plus, Trash2, CreditCard, Pause, AlertCircle, Info, Percent, Star, Tag } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Input } from '@/components/ui/input';
@@ -23,6 +23,9 @@ interface CartItem {
   stock?: number;
   discount_percentage?: number;
   discount_amount?: number;
+  offer_id?: number;
+  offer_name?: string;
+  offer_hint?: string;
 }
 
 interface POSCartProps {
@@ -87,11 +90,17 @@ const POSCart: React.FC<POSCartProps> = ({
 
   // ✅ حساب المجموع الفرعي (بعد خصم المنتجات)
   const subtotalAfterItemDiscounts = items.reduce((sum, item) => sum + getItemTotalAfterDiscount(item), 0);
-  
+
+  // ✅ إجمالي اللي وفّره العميل من العروض فقط
+  const offersSavings = items.reduce(
+    (sum, item) => item.offer_id ? sum + (item.price * item.quantity * (item.discount_percentage || 0)) / 100 : sum,
+    0
+  );
+
   // ✅ خصم الفاتورة (يتم تطبيقه بعد خصم المنتجات وقبل الضريبة)
   const invoiceDiscountApplied = (subtotalAfterItemDiscounts * invoiceDiscountPercentage) / 100;
   const subtotalAfterAllDiscounts = subtotalAfterItemDiscounts - invoiceDiscountApplied;
-  
+
   // ✅ الضريبة (تحسب بعد كل الخصومات)
   const tax = (subtotalAfterAllDiscounts * taxRate) / 100;
   const invoiceTotal = subtotalAfterAllDiscounts + tax;
@@ -196,6 +205,22 @@ const POSCart: React.FC<POSCartProps> = ({
                         )}
                         <p className="text-xs text-muted-foreground">{item.sku}</p>
 
+                        {/* ✅ العرض المطبّق تلقائياً */}
+                        {item.offer_id && (
+                          <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-red-500/10 text-red-600 text-[10px] font-medium">
+                            <Tag size={10} />
+                            {language === 'ar' ? 'عرض: ' : 'Offer: '}{item.offer_name}
+                          </span>
+                        )}
+
+                        {/* ✅ تلميح: فيه عرض بس الكمية ناقصة */}
+                        {!item.offer_id && item.offer_hint && (
+                          <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 text-[10px] font-medium">
+                            <Tag size={10} />
+                            {item.offer_hint}
+                          </span>
+                        )}
+
                         {/* ✅ حقل خصم المنتج */}
                         <div className="flex items-center gap-2 mt-2">
                           <div className="flex items-center gap-1 bg-primary/5 rounded-lg px-2 py-1">
@@ -208,7 +233,9 @@ const POSCart: React.FC<POSCartProps> = ({
                               min={0}
                               max={100}
                               step={1}
-                              value={item.discount_percentage || 0}
+                              value={item.offer_id ? Number((item.discount_percentage || 0).toFixed(2)) : (item.discount_percentage || 0)}
+                              disabled={!!item.offer_id}
+                              title={item.offer_id ? (language === 'ar' ? 'الخصم من العرض ولا يمكن تعديله' : 'Offer discount cannot be edited') : undefined}
                               onChange={(e) => handleItemDiscountChange(item, Number(e.target.value))}
                               className="w-16 h-6 text-xs text-center px-1"
                             />
@@ -290,7 +317,18 @@ const POSCart: React.FC<POSCartProps> = ({
               <span className="text-muted-foreground">{language === 'ar' ? 'المجموع الفرعي' : 'Subtotal'}</span>
               <span>{formatCurrency(subtotalAfterItemDiscounts)}</span>
             </div>
-            
+
+            {/* ✅ ملخص خصم العروض */}
+            {offersSavings > 0 && (
+              <div className="flex justify-between text-red-600 font-medium">
+                <span className="flex items-center gap-1">
+                  <Tag size={12} />
+                  {language === 'ar' ? 'وفّرت من العروض' : 'Offers savings'}
+                </span>
+                <span>-{formatCurrency(offersSavings)}</span>
+              </div>
+            )}
+
             {/* ✅ خصم الفاتورة */}
             {invoiceDiscountPercentage > 0 && (
               <div className="flex justify-between text-green-600">
@@ -371,7 +409,7 @@ const POSCart: React.FC<POSCartProps> = ({
               <span>{language === 'ar' ? `الضريبة (${taxRate}%)` : `VAT (${taxRate}%)`}</span>
               <span>{formatCurrency(tax)}</span>
             </div>
-            
+
             <div className="flex justify-between font-bold text-lg pt-2 border-t border-border">
               <span>{language === 'ar' ? 'الإجمالي' : 'Total'}</span>
               <span className="text-primary">{formatCurrency(total)}</span>
