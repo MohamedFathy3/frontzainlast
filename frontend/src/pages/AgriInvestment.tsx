@@ -43,6 +43,7 @@ const AgriInvestment: React.FC = () => {
   const [showForm, setShowForm] = useState(false);
   const [viewContract, setViewContract] = useState<AgriContract | null>(null);
   const [payAmounts, setPayAmounts] = useState<Record<number, string>>({});
+  const [payPromised, setPayPromised] = useState<Record<number, string>>({});
   const printRef = useRef<HTMLDivElement>(null);
 
   // ---- form state ----
@@ -144,8 +145,8 @@ const AgriInvestment: React.FC = () => {
   });
 
   const payMutation = useMutation({
-    mutationFn: ({ contractId, installmentId, amount }: { contractId: number; installmentId: number; amount: number }) =>
-      agriService.payInstallment(contractId, installmentId, amount),
+    mutationFn: ({ contractId, installmentId, amount, promisedAt }: { contractId: number; installmentId: number; amount: number; promisedAt?: string | null }) =>
+      agriService.payInstallment(contractId, installmentId, amount, promisedAt || null),
     onSuccess: (c) => { toast.success(ar ? "تم تسجيل الدفعة" : "Payment recorded"); invalidate(); setViewContract(c); },
     onError: (e) => toast.error(apiErrorMessage(e, ar ? "تعذر تسجيل الدفعة" : "Failed to record payment")),
   });
@@ -833,9 +834,23 @@ const AgriInvestment: React.FC = () => {
                   </TableHeader>
                   <TableBody>
                     {viewContract.installments.map((ins) => (
-                      <TableRow key={ins.id}>
+                      <React.Fragment key={ins.id}>
+                      <TableRow>
                         <TableCell>{ins.sequence}</TableCell>
-                        <TableCell>{ins.due_date}</TableCell>
+                        <TableCell>
+                          {ins.due_date}
+                          {ins.is_extension && (
+                            <Badge variant="outline" className="ms-1 border-amber-500 text-amber-600">
+                              {ar ? "تمديد" : "Extension"}
+                            </Badge>
+                          )}
+                          {ins.promised_at && (
+                            <div className="text-xs text-amber-600">
+                              {ar ? "وعد بالسداد" : "Promised"}: {ins.promised_at}
+                            </div>
+                          )}
+                          {ins.note && <div className="text-xs text-muted-foreground">{ins.note}</div>}
+                        </TableCell>
                         <TableCell>{fmt(ins.amount)}</TableCell>
                         <TableCell>{fmt(ins.paid_amount)}</TableCell>
                         <TableCell>{fmt(ins.remaining)}</TableCell>
@@ -847,12 +862,18 @@ const AgriInvestment: React.FC = () => {
                         {viewContract.status === "active" && (
                           <TableCell>
                             {ins.remaining > 0 && ins.status !== "cancelled" ? (
-                              <div className="flex gap-1">
+                              <div className="flex flex-wrap items-center gap-1">
                                 <Input
                                   type="number" min="0" className="w-28"
                                   placeholder={fmt(ins.remaining)}
                                   value={payAmounts[ins.id] ?? ""}
                                   onChange={(e) => setPayAmounts((prev) => ({ ...prev, [ins.id]: e.target.value }))}
+                                />
+                                <Input
+                                  type="date" className="w-40"
+                                  title={ar ? "موعد الوعد بالسداد / التذكير (عند الدفع الجزئي)" : "Promised payment / reminder date (for partial payments)"}
+                                  value={payPromised[ins.id] ?? ""}
+                                  onChange={(e) => setPayPromised((prev) => ({ ...prev, [ins.id]: e.target.value }))}
                                 />
                                 <Button
                                   size="sm"
@@ -860,7 +881,7 @@ const AgriInvestment: React.FC = () => {
                                   onClick={() => {
                                     const amount = num(payAmounts[ins.id] ?? ins.remaining);
                                     if (amount <= 0) return toast.error(ar ? "اكتب قيمة الدفعة" : "Enter amount");
-                                    payMutation.mutate({ contractId: viewContract.id, installmentId: ins.id, amount });
+                                    payMutation.mutate({ contractId: viewContract.id, installmentId: ins.id, amount, promisedAt: payPromised[ins.id] || null });
                                   }}
                                 >
                                   {ar ? "دفع" : "Pay"}
@@ -872,6 +893,23 @@ const AgriInvestment: React.FC = () => {
                           </TableCell>
                         )}
                       </TableRow>
+                      {(ins.payments?.length ?? 0) > 0 && (
+                        <TableRow>
+                          <TableCell colSpan={viewContract.status === "active" ? 7 : 6} className="bg-muted/40">
+                            <div className="space-y-1 text-xs">
+                              <span className="font-semibold">{ar ? "تاريخ التحصيلات" : "Collections history"}:</span>
+                              {ins.payments!.map((p) => (
+                                <div key={p.id} className="flex flex-wrap gap-x-3">
+                                  <span>{p.paid_at ?? "—"}</span>
+                                  <span className="font-semibold">{fmt(p.amount)}</span>
+                                  {p.notes && <span className="text-muted-foreground">{p.notes}</span>}
+                                </div>
+                              ))}
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      )}
+                      </React.Fragment>
                     ))}
                   </TableBody>
                 </Table>

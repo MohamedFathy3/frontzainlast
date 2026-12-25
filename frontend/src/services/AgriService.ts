@@ -66,6 +66,14 @@ export interface AgriContractServiceLine {
   notes: string | null;
 }
 
+export interface AgriInstallmentPayment {
+  id: number;
+  amount: number;
+  paid_at: string | null;
+  notes: string | null;
+  created_by: number | null;
+}
+
 export interface AgriInstallment {
   id: number;
   sequence: number;
@@ -75,6 +83,10 @@ export interface AgriInstallment {
   remaining: number;
   status: string;
   paid_at: string | null;
+  is_extension?: boolean;
+  promised_at?: string | null;
+  note?: string | null;
+  payments?: AgriInstallmentPayment[];
 }
 
 export interface AgriContract {
@@ -164,10 +176,18 @@ export const agriService = {
     const r = await api.post(`/agri/contracts/${id}/cancel`);
     return r.data.data;
   },
-  async payInstallment(contractId: number, installmentId: number, amount: number): Promise<AgriContract> {
+  async payInstallment(
+    contractId: number,
+    installmentId: number,
+    amount: number,
+    promisedAt?: string | null,
+    notes?: string | null,
+  ): Promise<AgriContract> {
     const r = await api.post(`/agri/contracts/${contractId}/installments/pay`, {
       installment_id: installmentId,
       amount,
+      ...(promisedAt ? { promised_at: promisedAt } : {}),
+      ...(notes ? { notes } : {}),
     });
     return r.data.data;
   },

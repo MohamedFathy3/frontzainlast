@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import api from '@/lib/api';
 import { Switch } from '@/components/ui/switch';
+import { agriService, apiErrorMessage, type AgriContract } from '@/services/AgriService';
 
 
 interface LoyaltySettings {
@@ -105,6 +106,8 @@ const [showEditCustomer, setShowEditCustomer] = useState<Customer | null>(null);
 const [showDeleteDialog, setShowDeleteDialog] = useState<Customer | null>(null);
 const [statementCustomer, setStatementCustomer] = useState<Customer | null>(null);
 const [isDeleting, setIsDeleting] = useState(false);
+const [agriPayAmounts, setAgriPayAmounts] = useState<Record<number, string>>({});
+const [agriPayPromised, setAgriPayPromised] = useState<Record<number, string>>({});
 const [editCustomer, setEditCustomer] = useState({
   name: '',
   name_ar: '',
@@ -453,6 +456,33 @@ const [editCustomer, setEditCustomer] = useState({
         throw error;
       }
     },
+  });
+
+  // Agricultural investment contracts for the statement customer
+  // (عقود الاستثمار الزراعي: العقد + التقسيط + تاريخ التحصيلات).
+  const { data: agriContracts = [] } = useQuery<AgriContract[]>({
+    queryKey: ['customer-agri-contracts', statementCustomer?.id],
+    enabled: Boolean(statementCustomer),
+    queryFn: async () => {
+      if (!statementCustomer) return [];
+      try {
+        const res = await agriService.getContracts({ customer_id: Number(statementCustomer.id), per_page: 100 });
+        return res.data ?? [];
+      } catch {
+        return [];
+      }
+    },
+  });
+
+  const agriPayMutation = useMutation({
+    mutationFn: ({ contractId, installmentId, amount, promisedAt }: { contractId: number; installmentId: number; amount: number; promisedAt?: string | null }) =>
+      agriService.payInstallment(contractId, installmentId, amount, promisedAt || null),
+    onSuccess: () => {
+      toast.success(language === 'ar' ? 'تم تسجيل التحصيلة بنجاح' : 'Collection recorded');
+      queryClient.invalidateQueries({ queryKey: ['customer-agri-contracts', statementCustomer?.id] });
+      queryClient.invalidateQueries({ queryKey: ['agri-contracts'] });
+    },
+    onError: (e) => toast.error(apiErrorMessage(e, language === 'ar' ? 'تعذر تسجيل التحصيلة' : 'Failed to record collection')),
   });
 
   // ========== Mutations ==========
@@ -1315,6 +1345,127 @@ const handleToggleStatus = (customer: Customer) => {
                     </CardContent>
                   </Card>
                 ))}
+
+                {agriContracts.length > 0 && (
+                  <div className="space-y-4">
+                    <h3 className="font-semibold text-base">
+                      {language === 'ar' ? 'عقود الاستثمار الزراعي والتقسيط والتحصيلات' : 'Agricultural investment contracts, installments & collections'}
+                    </h3>
+                    {agriContracts.map((contract) => (
+                      <Card key={contract.id}>
+                        <CardContent className="space-y-3 p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-semibold">
+                              {language === 'ar' ? 'عقد' : 'Contract'} <span className="font-mono" dir="ltr">{contract.contract_number}</span>
+                              {' '}· {contract.plots.map((p) => `${p.location_name ?? ''} — ${language === 'ar' ? 'قطعة رقم' : 'Plot'} ${p.plot_number} (${p.feddan} ${language === 'ar' ? 'فدان' : 'feddan'})`).join('، ')}
+                            </p>
+                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                              <span>{language === 'ar' ? 'إجمالي العقد' : 'Contract total'}: <strong>{formatStatementAmount(contract.grand_total)}</strong></span>
+                              <span>{language === 'ar' ? 'المدفوع' : 'Paid'}: <strong>{formatStatementAmount(contract.paid_amount)}</strong></span>
+                              <span>{language === 'ar' ? 'المتبقي' : 'Remaining'}: <strong>{formatStatementAmount(contract.remaining_amount)}</strong></span>
+                            </div>
+                          </div>
+
+                          <div className="overflow-x-auto rounded-md border">
+                            <Table>
+                              <TableHeader>
+                                <TableRow>
+                                  <TableHead>#</TableHead>
+                                  <TableHead>{language === 'ar' ? 'الاستحقاق' : 'Due date'}</TableHead>
+                                  <TableHead className="text-end">{language === 'ar' ? 'المفروض دفعه' : 'Due amount'}</TableHead>
+                                  <TableHead className="text-end">{language === 'ar' ? 'المدفوع' : 'Paid'}</TableHead>
+                                  <TableHead className="text-end">{language === 'ar' ? 'المتبقي' : 'Remaining'}</TableHead>
+                                  <TableHead>{language === 'ar' ? 'الحالة' : 'Status'}</TableHead>
+                                  <TableHead>{language === 'ar' ? 'تسجيل تحصيلة' : 'Record collection'}</TableHead>
+                                </TableRow>
+                              </TableHeader>
+                              <TableBody>
+                                {contract.installments.map((ins) => (
+                                  <>
+                                    <TableRow key={ins.id}>
+                                      <TableCell>
+                                        {ins.sequence}
+                                        {ins.is_extension && (
+                                          <Badge variant="outline" className="ms-1 border-amber-500 text-amber-600">
+                                            {language === 'ar' ? 'تمديد' : 'Extension'}
+                                          </Badge>
+                                        )}
+                                      </TableCell>
+                                      <TableCell>
+                                        {ins.due_date}
+                                        {ins.promised_at && (
+                                          <div className="text-xs text-amber-600">
+                                            {language === 'ar' ? 'وعد بالسداد / تذكير' : 'Promised / reminder'}: {ins.promised_at}
+                                          </div>
+                                        )}
+                                        {ins.note && <div className="text-xs text-muted-foreground">{ins.note}</div>}
+                                      </TableCell>
+                                      <TableCell className="text-end">{formatStatementAmount(ins.amount)}</TableCell>
+                                      <TableCell className="text-end">{formatStatementAmount(ins.paid_amount)}</TableCell>
+                                      <TableCell className="text-end">{formatStatementAmount(ins.remaining)}</TableCell>
+                                      <TableCell>
+                                        <Badge variant={ins.status === 'paid' ? 'default' : ins.status === 'partial' ? 'secondary' : 'outline'}>
+                                          {ins.status === 'paid' ? (language === 'ar' ? 'مدفوع' : 'Paid') : ins.status === 'partial' ? (language === 'ar' ? 'جزئي (مرحّل للشهر التالي)' : 'Partial (carried over)') : ins.status === 'cancelled' ? (language === 'ar' ? 'ملغي' : 'Cancelled') : (language === 'ar' ? 'مستحق' : 'Pending')}
+                                        </Badge>
+                                      </TableCell>
+                                      <TableCell>
+                                        {contract.status === 'active' && ins.remaining > 0 && ins.status !== 'cancelled' ? (
+                                          <div className="flex flex-wrap items-center gap-1">
+                                            <Input
+                                              type="number" min="0" className="w-28"
+                                              placeholder={formatStatementAmount(ins.remaining)}
+                                              value={agriPayAmounts[ins.id] ?? ''}
+                                              onChange={(e) => setAgriPayAmounts((prev) => ({ ...prev, [ins.id]: e.target.value }))}
+                                            />
+                                            <Input
+                                              type="date" className="w-40"
+                                              title={language === 'ar' ? 'موعد الوعد بالسداد / التذكير (عند الدفع الجزئي)' : 'Promised payment / reminder date (for partial payments)'}
+                                              value={agriPayPromised[ins.id] ?? ''}
+                                              onChange={(e) => setAgriPayPromised((prev) => ({ ...prev, [ins.id]: e.target.value }))}
+                                            />
+                                            <Button
+                                              size="sm"
+                                              disabled={agriPayMutation.isPending}
+                                              onClick={() => {
+                                                const amount = Number(agriPayAmounts[ins.id] ?? ins.remaining) || 0;
+                                                if (amount <= 0) return toast.error(language === 'ar' ? 'اكتب قيمة التحصيلة' : 'Enter collection amount');
+                                                agriPayMutation.mutate({ contractId: contract.id, installmentId: ins.id, amount, promisedAt: agriPayPromised[ins.id] || null });
+                                              }}
+                                            >
+                                              {language === 'ar' ? 'تحصيل' : 'Collect'}
+                                            </Button>
+                                          </div>
+                                        ) : (
+                                          <span className="text-xs text-muted-foreground">—</span>
+                                        )}
+                                      </TableCell>
+                                    </TableRow>
+                                    {(ins.payments?.length ?? 0) > 0 && (
+                                      <TableRow key={`${ins.id}-payments`}>
+                                        <TableCell colSpan={7} className="bg-muted/40">
+                                          <div className="space-y-1 text-xs">
+                                            <span className="font-semibold">{language === 'ar' ? 'تاريخ التحصيلات' : 'Collections history'}:</span>
+                                            {ins.payments!.map((p) => (
+                                              <div key={p.id} className="flex flex-wrap gap-x-3">
+                                                <span>{p.paid_at ?? '—'}</span>
+                                                <span className="font-semibold">{formatStatementAmount(p.amount)}</span>
+                                                {p.notes && <span className="text-muted-foreground">{p.notes}</span>}
+                                              </div>
+                                            ))}
+                                          </div>
+                                        </TableCell>
+                                      </TableRow>
+                                    )}
+                                  </>
+                                ))}
+                              </TableBody>
+                            </Table>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+                )}
 
               </div>
             )}
