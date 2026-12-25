@@ -5,10 +5,16 @@ import { useAuth } from '@/contexts/AuthContext';
 import { canAccessPage, getAllowedPages } from '@/config/permissions';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useQuery } from '@tanstack/react-query';
+import { agriService } from '@/services/AgriService';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
 }
+
+// صفحات البيع بالتجزئة — مالهمش لازمة في وضع الاستثمار الزراعي
+// (البيع بيتم بعقود الاستثمار الزراعي)، فبنمنع الوصول ليهم بالرابط المباشر كمان.
+const AGRI_HIDDEN_PATHS = ['/pos', '/POSRetrun', '/sales'];
 
 // دالة لتحديد الصفحة الافتراضية بناءً على دور المستخدم
 const getDefaultRoute = (role: string): string => {
@@ -38,6 +44,15 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
   const { user, loading } = useAuth();
   const location = useLocation();
 
+  const { data: agriSettings } = useQuery({
+    queryKey: ['agri-settings'],
+    queryFn: () => agriService.getSettings(),
+    staleTime: 60_000,
+    enabled: Boolean(user),
+  });
+  const isAgriInvestment = agriSettings?.business_type === 'agri_investment';
+  const blockedByBusinessType = isAgriInvestment && AGRI_HIDDEN_PATHS.includes(location.pathname);
+
   // أثناء تحميل بيانات المستخدم
   if (loading) {
     return (
@@ -53,6 +68,11 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
   // إذا لم يكن المستخدم مسجل الدخول
   if (!user) {
     return <Navigate to="/auth" state={{ from: location }} replace />;
+  }
+
+  // في وضع الاستثمار الزراعي: صفحات البيع بالتجزئة مقفولة حتى بالرابط المباشر
+  if (blockedByBusinessType) {
+    return <Navigate to="/agri-investment" replace />;
   }
 
   // التحقق من صلاحية الوصول للصفحة الحالية

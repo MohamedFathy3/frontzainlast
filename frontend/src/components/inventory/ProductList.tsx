@@ -60,6 +60,8 @@ interface ProductListProps {
   onView: (product: Product) => void;
   onPrintBarcode?: (product: Product) => void;
   onViewVariants?: (product: Product) => void;
+  /** وضع الاستثمار الزراعي: المحاصيل كتالوج بس — مفيش مخزون ولا متغيرات ولا باركود */
+  isAgriMode?: boolean;
   currentPage: number;
   totalPages: number;
   onPageChange: (page: number) => void;
@@ -194,6 +196,7 @@ const ProductList: React.FC<ProductListProps> = ({
   onView,
   onPrintBarcode,
   onViewVariants,
+  isAgriMode = false,
   currentPage,
   totalPages,
   onPageChange,
@@ -318,23 +321,31 @@ const ProductList: React.FC<ProductListProps> = ({
           <thead>
             <tr className="border-b border-border bg-muted/50">
               <th className="text-start p-4 font-medium text-muted-foreground">
-                {language === 'ar' ? 'المنتج' : 'Product'}
+                {isAgriMode
+                  ? (language === 'ar' ? 'المحصول' : 'Crop')
+                  : (language === 'ar' ? 'المنتج' : 'Product')}
               </th>
+              {!isAgriMode && (
               <th className="text-start p-4 font-medium text-muted-foreground">
                 {language === 'ar' ? 'SKU / الباركود' : 'SKU / Barcode'}
               </th>
+              )}
               <th className="text-start p-4 font-medium text-muted-foreground">
                 {language === 'ar' ? 'التصنيف' : 'Category'}
               </th>
               <th className="text-start p-4 font-medium text-muted-foreground">
                 {language === 'ar' ? 'السعر' : 'Price'}
               </th>
+              {!isAgriMode && (
+              <>
               <th className="text-start p-4 font-medium text-muted-foreground">
                 {language === 'ar' ? 'المخزون' : 'Stock'}
               </th>
               <th className="text-start p-4 font-medium text-muted-foreground">
                 {language === 'ar' ? 'المتغيرات' : 'Variants'}
               </th>
+              </>
+              )}
               <th className="text-start p-4 font-medium text-muted-foreground">
                 {language === 'ar' ? 'الحالة' : 'Status'}
               </th>
@@ -404,6 +415,7 @@ const ProductList: React.FC<ProductListProps> = ({
                       </div>
                     </div>
                   </td>
+                  {!isAgriMode && (
                   <td className="p-4">
                     <div className="space-y-1">
                       <code className="px-2 py-1 bg-muted rounded text-sm font-mono block truncate max-w-[150px]" title={product.sku}>
@@ -416,6 +428,7 @@ const ProductList: React.FC<ProductListProps> = ({
                       )}
                     </div>
                   </td>
+                  )}
                   <td className="p-4 text-muted-foreground">
                     <div className="truncate max-w-[120px]" title={language === 'ar' ? product.categoryAr : product.category}>
                       {language === 'ar' ? product.categoryAr : product.category}
@@ -441,6 +454,8 @@ const ProductList: React.FC<ProductListProps> = ({
                       </p>
                     </div>
                   </td>
+                  {!isAgriMode && (
+                  <>
                   <td className="p-4">
                     <div className="space-y-1">
                       <span className={cn(
@@ -488,6 +503,8 @@ const ProductList: React.FC<ProductListProps> = ({
                       </Badge>
                     </button>
                   </td>
+                  </>
+                  )}
                   <td className="p-4">
                     <Badge 
                       variant="outline" 
@@ -496,11 +513,15 @@ const ProductList: React.FC<ProductListProps> = ({
                         statusConfig.className
                       )}
                     >
-                      {statusConfig.label}
+                      {isAgriMode
+                        ? (product.active ? (language === 'ar' ? 'نشط' : 'Active') : (language === 'ar' ? 'غير نشط' : 'Inactive'))
+                        : statusConfig.label}
                     </Badge>
+                    {!isAgriMode && (
                     <div className="mt-1 text-[10px] text-gray-500">
                       Stock: {stock} | Min: {minStock}
                     </div>
+                    )}
                   </td>
                   <td className="p-4">
                     <div className="flex items-center justify-end gap-1">
@@ -522,7 +543,7 @@ const ProductList: React.FC<ProductListProps> = ({
                       >
                         <Edit2 size={16} />
                       </Button>
-                      {onPrintBarcode && (
+                      {!isAgriMode && onPrintBarcode && (
                         <Button
                           variant="ghost"
                           size="sm"

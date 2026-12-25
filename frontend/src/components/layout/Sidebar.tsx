@@ -84,9 +84,13 @@ const Sidebar: React.FC<SidebarProps> = ({ activeItem = 'dashboard', onNavigate 
 
   // تصفية وبناء عناصر القائمة
   const navItems = React.useMemo(() => {
+    // في وضع الاستثمار الزراعي: مفيش نقطة بيع ولا مرتجع ولا فواتير بيع —
+    // البيع بيتم بعقود الاستثمار الزراعي فقط.
+    const hiddenInAgri = ['pos', 'posreturn', 'sales'];
     return allowedPages
       .filter(page => page.id !== 'settings')
       .filter(page => page.id !== 'agri-investment' || isAgriInvestment)
+      .filter(page => !isAgriInvestment || !hiddenInAgri.includes(page.id))
       .map(page => ({
         id: page.id,
         icon: getIcon(page.icon),

@@ -24,6 +24,7 @@ import { toast } from '@/hooks/use-toast';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { ProductVariant } from '@/hooks/useVariantData';
+import { agriService } from '@/services/AgriService';
 
 const ITEMS_PER_PAGE = 10;
 
@@ -185,6 +186,17 @@ api.interceptors.response.use(
 const Inventory: React.FC = () => {
   const { language } = useLanguage();
   const [activeTab, setActiveTab] = useState('products');
+
+  // في وضع الاستثمار الزراعي: «المخزون» = كتالوج المحاصيل بس.
+  // مفيش مخازن ولا كميات ولا تحويلات ولا جرد ولا باركود ولا عروض —
+  // المحصول بيظهر في العقد بعدد فدادين وسعر إجمالي يدوي، مش برصيد مخزن.
+  const { data: agriSettings } = useQuery({
+    queryKey: ['agri-settings'],
+    queryFn: () => agriService.getSettings(),
+    staleTime: 60_000,
+  });
+  const isAgriInvestment = agriSettings?.business_type === 'agri_investment';
+
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showProductForm, setShowProductForm] = useState(false);
@@ -757,16 +769,21 @@ const Inventory: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-foreground">
-              {language === 'ar' ? 'المخزون والمنتجات' : 'Inventory & Products'}
+              {isAgriInvestment
+                ? (language === 'ar' ? 'المحاصيل' : 'Crops')
+                : (language === 'ar' ? 'المخزون والمنتجات' : 'Inventory & Products')}
             </h1>
             <p className="text-muted-foreground">
-              {language === 'ar' ? 'إدارة المنتجات والتصنيفات والمخزون' : 'Manage products, categories, and inventory'}
+              {isAgriInvestment
+                ? (language === 'ar' ? 'كتالوج المحاصيل المستخدمة في عقود الاستثمار الزراعي — السعر والفدادين بيتكتبوا في كل عقد يدوياً' : 'Crop catalog used in agri contracts — price and feddans are entered per contract')
+                : (language === 'ar' ? 'إدارة المنتجات والتصنيفات والمخزون' : 'Manage products, categories, and inventory')}
             </p>
           </div>
         </div>
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col">
           {/* Tabs Header */}
+          {!isAgriInvestment && (
           <div className="flex flex-wrap items-center gap-6 pb-4 border-b border-border mb-4">
             {/* المنتجات والإعدادات */}
             <div className="flex flex-col gap-1.5">
@@ -827,6 +844,7 @@ const Inventory: React.FC = () => {
               </TabsList>
             </div>
           </div>
+          )}
 
           {/* Products Tab */}
           <TabsContent value="products" className="flex-1 flex flex-col mt-2">
@@ -834,7 +852,9 @@ const Inventory: React.FC = () => {
             <div className="flex items-center gap-2 flex-wrap mb-4">
               <Button onClick={handleAddProduct} className="bg-primary hover:bg-primary/90">
                 <Plus size={16} className="me-2" />
-                {language === 'ar' ? 'إضافة منتج' : 'Add Product'}
+                {isAgriInvestment
+                  ? (language === 'ar' ? 'إضافة محصول' : 'Add Crop')
+                  : (language === 'ar' ? 'إضافة منتج' : 'Add Product')}
               </Button>
             </div>
 
@@ -844,7 +864,9 @@ const Inventory: React.FC = () => {
                 <div className="flex items-center gap-2 mb-3">
                   <Filter size={18} className="text-muted-foreground" />
                   <span className="font-medium text-foreground">
-                    {language === 'ar' ? 'تصفية المنتجات' : 'Filter Products'}
+                    {isAgriInvestment
+                      ? (language === 'ar' ? 'تصفية المحاصيل' : 'Filter Crops')
+                      : (language === 'ar' ? 'تصفية المنتجات' : 'Filter Products')}
                   </span>
                   {hasActiveFilters && (
                     <Button variant="ghost" size="sm" onClick={clearFilters} className="ms-auto text-destructive hover:text-destructive">
@@ -860,7 +882,9 @@ const Inventory: React.FC = () => {
                     <div className="relative">
                       <Search className="absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={16} />
                       <Input
-                        placeholder={language === 'ar' ? 'بحث بالباركود أو الاسم أو SKU...' : 'Search by barcode, name, or SKU...'}
+                        placeholder={isAgriInvestment
+                          ? (language === 'ar' ? 'بحث باسم المحصول...' : 'Search by crop name...')
+                          : (language === 'ar' ? 'بحث بالباركود أو الاسم أو SKU...' : 'Search by barcode, name, or SKU...')}
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         className="ps-9 h-9"
@@ -908,6 +932,7 @@ const Inventory: React.FC = () => {
                 </div>
 
                 {/* Warehouse Filter */}
+                {!isAgriInvestment && (
                 <div className="mt-3">
                   <Select
                     value={warehouseFilter}
@@ -937,6 +962,7 @@ const Inventory: React.FC = () => {
                     </SelectContent>
                   </Select>
                 </div>
+                )}
               </CardContent>
             </Card>
 
@@ -969,8 +995,9 @@ const Inventory: React.FC = () => {
                       onDelete={handleDeleteProduct}
                       onDuplicate={handleDuplicateProduct}
                       onView={handleViewProduct}
-                      onPrintBarcode={handlePrintBarcode}
-                      onViewVariants={handleViewVariants}
+                      onPrintBarcode={isAgriInvestment ? undefined : handlePrintBarcode}
+                      onViewVariants={isAgriInvestment ? undefined : handleViewVariants}
+                      isAgriMode={isAgriInvestment}
                       currentPage={currentPage}
                       totalPages={totalPages}
                       onPageChange={handlePageChange}
@@ -984,6 +1011,8 @@ const Inventory: React.FC = () => {
           </TabsContent>
 
           {/* Other Tabs */}
+          {!isAgriInvestment && (
+          <>
           <TabsContent value="transfers" className="flex-1 mt-2">
             <Card className="shadow-md border-border">
               <CardContent className="p-4">
@@ -1023,6 +1052,8 @@ const Inventory: React.FC = () => {
           <TabsContent value="promotions" className="flex-1 mt-2">
             <PromotionsManager />
           </TabsContent>
+          </>
+          )}
         </Tabs>
       </div>
 
@@ -1043,6 +1074,8 @@ const Inventory: React.FC = () => {
         isLoadingCategories={categoriesLoading}
       />
 
+      {!isAgriInvestment && (
+      <>
       <BarcodeScanner
         isOpen={showBarcodeScanner}
         onClose={() => setShowBarcodeScanner(false)}
@@ -1076,6 +1109,8 @@ const Inventory: React.FC = () => {
           }
         }}
       />
+      </>
+      )}
     </MainLayout>
   );
 };
