@@ -120,6 +120,14 @@ export const PAGES: PagePermission[] = [
     allowedRoles: ['admin', 'Manager', 'Accountant', 'Sales', 'purchasing', 'warehouse', 'HR', 'viewer'],
   },
   {
+    id: 'agri-investment',
+    path: '/agri-investment',
+    label: 'Agri Investment',
+    labelAr: 'الاستثمار الزراعي',
+    icon: 'Sprout',
+    allowedRoles: ['admin', 'Manager', 'Accountant', 'Sales'],
+  },
+  {
     id: 'settings',
     path: '/settings',
     label: 'Settings',

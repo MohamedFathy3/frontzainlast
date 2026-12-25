@@ -44,6 +44,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeItem }) => {
       settings: '/settings',
       manufacturing: '/manufacturing',
       posreturn: '/POSRetrun',
+      'agri-investment': '/agri-investment',
     };
     navigate(routes[item] || '/');
   };

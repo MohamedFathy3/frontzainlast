@@ -8,7 +8,9 @@ import { cn } from '@/lib/utils';
 import * as Icons from 'lucide-react';
 import logoIcon from '@/assets/logo-icon.png';
 import logoFull from '@/assets/injaz-logo.png';
-import { toast } from 'sonner'; // ✅ لإظهار رسالة عند تسجيل الخروج
+import { toast } from 'sonner';
+import { useQuery } from '@tanstack/react-query';
+import { agriService } from '@/services/AgriService'; // ✅ لإظهار رسالة عند تسجيل الخروج
 
 interface NavItemProps {
   icon: React.ReactNode;
@@ -52,6 +54,7 @@ const getIcon = (iconName: string) => {
     LogOut: Icons.LogOut,
     Warehouse: Icons.Warehouse,
     Factory: Icons.Factory,
+    Sprout: Icons.Sprout,
   };
   
   const Icon = icons[iconName] || Icons.LayoutDashboard;
@@ -72,16 +75,24 @@ const Sidebar: React.FC<SidebarProps> = ({ activeItem = 'dashboard', onNavigate 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const allowedPages = getAllowedPages(user?.role as any);
 
+  const { data: agriSettings } = useQuery({
+    queryKey: ['agri-settings'],
+    queryFn: () => agriService.getSettings(),
+    staleTime: 60_000,
+  });
+  const isAgriInvestment = agriSettings?.business_type === 'agri_investment';
+
   // تصفية وبناء عناصر القائمة
   const navItems = React.useMemo(() => {
     return allowedPages
       .filter(page => page.id !== 'settings')
+      .filter(page => page.id !== 'agri-investment' || isAgriInvestment)
       .map(page => ({
         id: page.id,
         icon: getIcon(page.icon),
         label: language === 'ar' ? page.labelAr : page.label,
       }));
-  }, [allowedPages, language]);
+  }, [allowedPages, language, isAgriInvestment]);
 
   // عناصر القائمة السفلية
   const bottomItems = React.useMemo(() => {
